@@ -181,7 +181,7 @@ Ce dernier point mérite une note : une cellule Excel peut contenir n'importe qu
 
   À vérifier ensuite : le runner GitHub Actions doit pouvoir joindre ce domaine.
 
-- **Le bundle fait ~1.5 Mo** (493 Ko gzip), dominé par `xlsx` et `jspdf`. Acceptable pour un outil interne ; un `import()` dynamique des exports le réduirait nettement si besoin.
+- **Le bundle fait ~1.5 Mo** (493 Ko gzip), dominé par `xlsx` et `jspdf`. Acceptable pour un outil interne ; un `import()` dynamique des exports le réduirait nettement si besoin..
 
 - **Le PDF utilise les polices standard** (Helvetica), dont l'encodage ne couvre pas tous les caractères Unicode. Les cas courants — umlauts, accents, tirets longs — passent sans problème ; les symboles exotiques sont remplacés par `?`. L'export HTML, lui, est en UTF-8 intégral.
 
