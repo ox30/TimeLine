@@ -99,6 +99,10 @@ client/
     lib/
       db.ts            schéma Dexie / IndexedDB
       session.ts       logique de session éphémère
+      export/
+        snapshot.ts    modèle commun aux deux exports
+        pdf.ts         PDF vectoriel
+        html.ts        fichier HTML autonome
     components/
       import-view.tsx      assistant d'import et parsing Excel
       timeline-view.tsx    timeline, filtres, export PDF
@@ -107,11 +111,63 @@ client/
       ui/                  composants shadcn/ui
     pages/
       timeline-page.tsx
+scripts/               vérifications hors navigateur
 .github/workflows/deploy.yml
 vite.config.js
 ```
 
 Le backend Express du projet d'origine a été supprimé : il ne servait qu'à distribuer les fichiers statiques et n'exposait aucune route.
+
+---
+
+## Exports
+
+Trois formats, tous générés depuis la timeline **telle qu'elle est filtrée à l'écran**. Les critères actifs (types, recherche, période, tri, groupes) sont inscrits en tête des exports PDF et HTML : un lecteur sait toujours sur quel périmètre porte le document.
+
+### PDF vectoriel
+
+Le PDF est écrit avec les primitives texte de jsPDF, plus par capture d'image du DOM. Concrètement : texte sélectionnable et recherchable, coupures de page nettes, en-tête de groupe rappelé sur les pages de continuation, numérotation `page / total`, et un fichier environ cinquante fois plus léger qu'avant.
+
+Les détails d'un événement sont imprimés s'ils sont dépliés à l'écran. *Tout déplier* avant l'export donne le dossier complet ; l'état replié donne une synthèse.
+
+### HTML autonome
+
+Un fichier `.html` unique contenant à la fois les données et le lecteur qui les affiche. Aucune ressource externe : ni police, ni CDN, ni appel réseau. Il reste consultable hors ligne, indéfiniment, indépendamment du site qui l'a généré — donc bien après la purge de session.
+
+Le fichier conserve la recherche, le filtre par type, le dépliage des détails et le suivi des modifications entre versions d'une Meldung. Un bouton *Imprimer* déclenche une mise en page dédiée si un PDF est nécessaire au dernier moment.
+
+### CSV
+
+Inchangé : une ligne par événement, toutes les colonnes rencontrées, pour reprise dans Excel.
+
+---
+
+## Insérer une timeline dans une présentation
+
+L'export HTML est fait pour ça. Trois approches, par ordre de robustesse :
+
+**1. Fichier joint à la présentation.** Placer le `.html` dans le même dossier que le `.pptx`, puis *Insertion → Lien → Ce document*. PowerPoint enregistre un chemin relatif : tant que les deux fichiers voyagent ensemble, le lien tient. C'est la méthode la plus simple, mais elle casse si la présentation est envoyée seule par courriel.
+
+**2. Partage réseau.** Déposer le `.html` sur un lecteur commun et lier le chemin UNC (`\\serveur\partage\timeline.html`). Le lien fonctionne pour toute personne ayant accès au partage, sans copie de fichier. Selon la configuration, Office peut afficher un avertissement de sécurité à l'ouverture d'un fichier local : un clic supplémentaire, pas un blocage.
+
+**3. URL publique.** Committer le `.html` dans un dossier du dépôt (`partages/`, par exemple) lui donne une adresse `https://` stable, utilisable depuis n'importe quel poste sans partage réseau.
+
+> ⚠️ La troisième méthode publie les données sur Internet. Elle ne convient qu'à du contenu non sensible. Pour des données d'exploitation, s'en tenir aux méthodes 1 ou 2.
+
+Dans tous les cas, le fichier exporté est figé : il ne dépend ni de la base du navigateur, ni du site, ni d'une connexion.
+
+---
+
+## Vérifications
+
+```bash
+npm run typecheck        # types
+npm run check:exports    # génère un PDF et un HTML de test dans /tmp/out
+npm run check:html       # exécute le HTML exporté dans un DOM et vérifie le comportement
+npm run check:injection  # vérifie que le contenu des cellules Excel ne peut pas devenir du balisage
+```
+
+Ce dernier point mérite une note : une cellule Excel peut contenir n'importe quoi, y compris du HTML. Toutes les valeurs sont échappées à l'affichage et le JSON embarqué est neutralisé, de sorte qu'une cellule piégée ressort comme du texte.
 
 ---
 
@@ -125,8 +181,10 @@ Le backend Express du projet d'origine a été supprimé : il ne servait qu'à d
 
   À vérifier ensuite : le runner GitHub Actions doit pouvoir joindre ce domaine.
 
-- **Le bundle fait ~1.7 Mo** (533 Ko gzip), dominé par `xlsx`, `jspdf` et `html2canvas`. Acceptable pour un outil interne ; un `import()` dynamique de l'export PDF le réduirait nettement si besoin.
+- **Le bundle fait ~1.5 Mo** (493 Ko gzip), dominé par `xlsx` et `jspdf`. Acceptable pour un outil interne ; un `import()` dynamique des exports le réduirait nettement si besoin.
 
-- **L'export PDF** passe par `html2canvas`, qui rasterise le DOM : le texte du PDF n'est pas sélectionnable et le rendu dépend un peu du navigateur.
+- **Le PDF utilise les polices standard** (Helvetica), dont l'encodage ne couvre pas tous les caractères Unicode. Les cas courants — umlauts, accents, tirets longs — passent sans problème ; les symboles exotiques sont remplacés par `?`. L'export HTML, lui, est en UTF-8 intégral.
+
+- **Un export HTML pèse environ 1 Ko par événement.** Une timeline de 5 000 événements produit un fichier de quelques mégaoctets, ce qui reste confortable à ouvrir. Au-delà, filtrer avant d'exporter.
 
 - **L'interface est en anglais** (libellés du projet d'origine), tandis que les colonnes Excel attendues sont en allemand.

@@ -3,7 +3,7 @@ import React from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, JournalEvent, MeldungEvent } from '@/lib/db';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Radio, MessageSquarePlus, ChevronDown, Calendar as CalendarIcon, FileDown, ArrowUp, ArrowDown, RotateCcw, Expand, Shrink, FileText, Loader2, Layers, X, Search, Baseline } from 'lucide-react';
+import { Radio, MessageSquarePlus, ChevronDown, Calendar as CalendarIcon, FileDown, ArrowUp, ArrowDown, RotateCcw, Expand, Shrink, FileText, Loader2, Layers, X, Search, Baseline, Code2 } from 'lucide-react';
 import { format } from 'date-fns';
 import { Input } from '@/components/ui/input';
 import {
@@ -32,8 +32,9 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import jsPDF from 'jspdf';
-import html2canvas from 'html2canvas';
+import { buildSnapshot, type SnapshotFilters } from '@/lib/export/snapshot';
+import { exportPdf } from '@/lib/export/pdf';
+import { exportStandaloneHtml } from '@/lib/export/html';
 import { SummaryConfig, SummaryConfigDialog } from './summary-config-dialog';
 import { Label } from '@/components/ui/label';
 
@@ -292,6 +293,7 @@ export function TimelineView({ importTrigger, onDataChange }: { importTrigger: n
     return saved ? JSON.parse(saved) : { journal: [], meldung: [] };
   });
   const [isExportingPdf, setIsExportingPdf] = React.useState(false);
+  const [isExportingHtml, setIsExportingHtml] = React.useState(false);
   const timelineCardRef = React.useRef<HTMLDivElement>(null);
   const [selectedImportGroups, setSelectedImportGroups] = React.useState<string[]>(() => {
     const saved = localStorage.getItem('timeline-selectedImportGroups');
@@ -627,68 +629,60 @@ export function TimelineView({ importTrigger, onDataChange }: { importTrigger: n
     URL.revokeObjectURL(url);
   };
 
-  const handleExportPdf = async () => {
-    if (!timelineCardRef.current || groupedTimelineItems.length === 0) return;
-    setIsExportingPdf(true);
-  
-    await new Promise(resolve => setTimeout(resolve, 100));
-  
+  // Description lisible des filtres actifs, reprise telle quelle dans les exports
+  // pour qu'un lecteur sache toujours sur quel perimetre porte le document.
+  const buildFilterDescription = React.useCallback((): SnapshotFilters => {
+    const groupNameMap = new Map(importGroups.map(g => [g.id, g.name]));
+    return {
+      types:
+        filterType === 'all'
+          ? 'Journal + Meldung'
+          : filterType === 'journal'
+            ? 'Journal seulement'
+            : 'Meldung seulement',
+      search: globalSearchTerm.trim() || '—',
+      period: dateRange?.from
+        ? `${format(dateRange.from, 'dd.MM.yyyy')} ${startTime}  –  ${dateRange.to ? format(dateRange.to, 'dd.MM.yyyy') : '…'} ${endTime}`
+        : 'Toutes les dates',
+      sort: sortOrder === 'asc' ? 'Chronologique' : 'Antichronologique',
+      groups:
+        selectedImportGroups.length === 0
+          ? 'Tous les groupes'
+          : selectedImportGroups.map(id => groupNameMap.get(id) || id).join(', '),
+    };
+  }, [filterType, globalSearchTerm, dateRange, startTime, endTime, sortOrder, selectedImportGroups, importGroups]);
+
+  const buildCurrentSnapshot = React.useCallback(
+    () => buildSnapshot(groupedTimelineItems, summaryConfig, buildFilterDescription()),
+    [groupedTimelineItems, summaryConfig, buildFilterDescription],
+  );
+
+  const runExport = async (
+    setBusy: (value: boolean) => void,
+    exporter: () => void,
+    label: string,
+  ) => {
+    if (groupedTimelineItems.length === 0) return;
+    setBusy(true);
+    // Laisse le navigateur peindre l'etat occupe avant le travail synchrone.
+    await new Promise(resolve => setTimeout(resolve, 50));
     try {
-      const pdf = new jsPDF('p', 'mm', 'a4');
-      const pageHeight = pdf.internal.pageSize.getHeight();
-      const pageWidth = pdf.internal.pageSize.getWidth();
-      const margin = 10;
-      let yPos = margin;
-  
-      const headerElement = timelineCardRef.current.querySelector<HTMLElement>(':scope > [data-radix-collection-item]');
-      if (headerElement) {
-        const canvas = await html2canvas(headerElement, {
-          scale: 2,
-          useCORS: true,
-          backgroundColor: document.documentElement.classList.contains('dark') ? '#09090b' : '#ffffff',
-          onclone: (doc) => {
-            const exportButtons = doc.querySelector('[data-export-buttons]');
-            if (exportButtons) (exportButtons as HTMLElement).style.display = 'none';
-          }
-        });
-        const imgData = canvas.toDataURL('image/png');
-        const imgHeight = (canvas.height * (pageWidth - 2 * margin)) / canvas.width;
-        if (yPos + imgHeight > pageHeight - margin) {
-          pdf.addPage();
-          yPos = margin;
-        }
-        pdf.addImage(imgData, 'PNG', margin, yPos, pageWidth - 2 * margin, imgHeight);
-        yPos += imgHeight + 5;
-      }
-  
-      const groupElements = Array.from(timelineCardRef.current.querySelectorAll<HTMLElement>('[data-group-card]'));
-  
-      for (const groupEl of groupElements) {
-        const canvas = await html2canvas(groupEl, {
-          scale: 2,
-          useCORS: true,
-          backgroundColor: document.documentElement.classList.contains('dark') ? '#09090b' : '#ffffff',
-        });
-        const imgData = canvas.toDataURL('image/png');
-        const imgHeight = (canvas.height * (pageWidth - 2 * margin)) / canvas.width;
-  
-        if (yPos + imgHeight > pageHeight - margin && yPos > margin) {
-          pdf.addPage();
-          yPos = margin;
-        }
-  
-        pdf.addImage(imgData, 'PNG', margin, yPos, pageWidth - 2 * margin, imgHeight);
-        yPos += imgHeight + 5;
-      }
-  
-      pdf.save(`timeline-export-${new Date().toISOString().split('T')[0]}.pdf`);
+      exporter();
     } catch (error) {
-      console.error("Error exporting to PDF:", error);
-      alert("An error occurred while exporting to PDF. The timeline might be too large. Try filtering the data before exporting.");
+      console.error(`Export ${label} impossible :`, error);
+      alert(
+        `L'export ${label} a echoue. Reduisez le nombre d'evenements avec les filtres, puis reessayez.`,
+      );
     } finally {
-      setIsExportingPdf(false);
+      setBusy(false);
     }
   };
+
+  const handleExportPdf = () =>
+    runExport(setIsExportingPdf, () => exportPdf(buildCurrentSnapshot()), 'PDF');
+
+  const handleExportHtml = () =>
+    runExport(setIsExportingHtml, () => exportStandaloneHtml(buildCurrentSnapshot()), 'HTML');
 
   const handleResetImportGroupFilter = () => {
     setSelectedImportGroups([]);
@@ -899,6 +893,19 @@ export function TimelineView({ importTrigger, onDataChange }: { importTrigger: n
                   <FileText className="mr-2 h-4 w-4" />
                 )}
                 Export PDF
+              </Button>
+              <Button
+                variant="outline"
+                onClick={handleExportHtml}
+                disabled={groupedTimelineItems.length === 0 || isExportingHtml}
+                title="Fichier HTML autonome, consultable hors ligne et liable depuis une presentation"
+              >
+                {isExportingHtml ? (
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                ) : (
+                  <Code2 className="mr-2 h-4 w-4" />
+                )}
+                Export HTML
               </Button>
               <Button variant="outline" size="icon" onClick={() => setSortOrder(sortOrder === 'asc' ? 'desc' : 'asc')} title={`Sort ${sortOrder === 'asc' ? 'descending' : 'ascending'}`}>
                 {sortOrder === 'asc' ? <ArrowUp className="h-4 w-4" /> : <ArrowDown className="h-4 w-4" />}
