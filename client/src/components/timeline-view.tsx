@@ -2,6 +2,7 @@
 import React from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, JournalEvent, MeldungEvent } from '@/lib/db';
+import { buildVersionChains, type MeldungEventWithChanges } from '@/lib/meldung-chain';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Radio, MessageSquarePlus, ChevronDown, Calendar as CalendarIcon, FileDown, ArrowUp, ArrowDown, RotateCcw, Expand, Shrink, FileText, Loader2, Layers, X, Search, Baseline, Code2 } from 'lucide-react';
 import { format } from 'date-fns';
@@ -26,6 +27,7 @@ import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
+  DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
@@ -33,14 +35,10 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { buildSnapshot, type SnapshotFilters } from '@/lib/export/snapshot';
-import { exportPdf } from '@/lib/export/pdf';
+import { exportPdf, type DetailMode } from '@/lib/export/pdf';
 import { exportStandaloneHtml } from '@/lib/export/html';
 import { SummaryConfig, SummaryConfigDialog } from './summary-config-dialog';
 import { Label } from '@/components/ui/label';
-
-type MeldungEventWithChanges = MeldungEvent & {
-  changes?: Record<string, { from: any; to: any }>;
-};
 
 type TimelineItemData =
   | { type: 'journal'; date: Date; event: JournalEvent }
@@ -413,42 +411,7 @@ export function TimelineView({ importTrigger, onDataChange }: { importTrigger: n
       return [];
     }
 
-    const getBaseMeldungNr = (meldungNr: string) => meldungNr.split('.')[0];
-
-    const groupedByImportAndMeldungNr = meldungEvents.reduce((acc, event) => {
-      const baseNr = getBaseMeldungNr(event.meldungNr);
-      const key = `${event.importId}__${baseNr}`;
-      if (!acc[key]) {
-        acc[key] = [];
-      }
-      acc[key].push(event);
-      return acc;
-    }, {} as Record<string, MeldungEvent[]>);
-
-    const processedMeldungEvents: MeldungEventWithChanges[] = [];
-    for (const key in groupedByImportAndMeldungNr) {
-      const group = groupedByImportAndMeldungNr[key].sort((a, b) => new Date(a.aenderungsDatum).getTime() - new Date(b.aenderungsDatum).getTime());
-      for (let i = 0; i < group.length; i++) {
-        const currentEvent = group[i];
-        const previousEvent = i > 0 ? group[i - 1] : null;
-        let changes: Record<string, { from: any; to: any }> = {};
-
-        const meldungId = String(currentEvent.data['ID'] || '');
-        const isInitialVersion = meldungId.endsWith('.0');
-
-        if (previousEvent && !isInitialVersion) {
-          const allKeys = new Set([...Object.keys(currentEvent.data), ...Object.keys(previousEvent.data)]);
-          for (const key of allKeys) {
-            const currentValue = currentEvent.data[key];
-            const previousValue = previousEvent.data[key];
-            if (String(currentValue ?? '') !== String(previousValue ?? '')) {
-              changes[key] = { from: previousValue, to: currentValue };
-            }
-          }
-        }
-        processedMeldungEvents.push({ ...currentEvent, changes });
-      }
-    }
+    const processedMeldungEvents = buildVersionChains(meldungEvents);
 
     let combined: TimelineItemData[] = [
       ...journalEvents.map(event => ({
@@ -678,8 +641,12 @@ export function TimelineView({ importTrigger, onDataChange }: { importTrigger: n
     }
   };
 
-  const handleExportPdf = () =>
-    runExport(setIsExportingPdf, () => exportPdf(buildCurrentSnapshot()), 'PDF');
+  const handleExportPdf = (detailMode: DetailMode) =>
+    runExport(
+      setIsExportingPdf,
+      () => exportPdf(buildCurrentSnapshot(), { detailMode, expandedKeys: expandedItems }),
+      'PDF',
+    );
 
   const handleExportHtml = () =>
     runExport(setIsExportingHtml, () => exportStandaloneHtml(buildCurrentSnapshot()), 'HTML');
@@ -886,14 +853,37 @@ export function TimelineView({ importTrigger, onDataChange }: { importTrigger: n
                 <FileDown className="mr-2 h-4 w-4" />
                 Export CSV
               </Button>
-              <Button variant="outline" onClick={handleExportPdf} disabled={groupedTimelineItems.length === 0 || isExportingPdf}>
-                {isExportingPdf ? (
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                ) : (
-                  <FileText className="mr-2 h-4 w-4" />
-                )}
-                Export PDF
-              </Button>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="outline" disabled={groupedTimelineItems.length === 0 || isExportingPdf}>
+                    {isExportingPdf ? (
+                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    ) : (
+                      <FileText className="mr-2 h-4 w-4" />
+                    )}
+                    Export PDF
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" className="w-56">
+                  <DropdownMenuLabel>Niveau de detail</DropdownMenuLabel>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onSelect={() => handleExportPdf('all')}>
+                    Tous les details
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onSelect={() => handleExportPdf('expanded')}
+                    disabled={expandedItems.size === 0}
+                  >
+                    Details deplies uniquement
+                    <span className="ml-auto text-xs text-muted-foreground">
+                      {expandedItems.size}
+                    </span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => handleExportPdf('none')}>
+                    Aucun detail
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
               <Button
                 variant="outline"
                 onClick={handleExportHtml}

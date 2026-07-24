@@ -73,6 +73,20 @@ const PURGE_PRESETS = false;            // true = purger aussi les presets
 
 ---
 
+## Versions d'une Meldung
+
+Une Meldung est exportée en plusieurs lignes, une par version, et le champ `ID` porte la forme `<meldung>.<version>` — `640391.0`, `640391.1`, … `640391.49`. C'est cet identifiant, et lui seul, qui ordonne la chaîne des versions et permet de calculer ce qui a changé d'une version à la suivante.
+
+Deux pièges que le code évite explicitement, tous deux constatés sur des données réelles :
+
+**`Änderungsdatum` ne suffit pas à ordonner.** Deux versions successives peuvent partager la même minute. Le tri se résout alors selon l'ordre du fichier Excel, qui n'a aucune raison d'être chronologique — et la chaîne se retrouve inversée, chaque version se comparant à la mauvaise voisine.
+
+**`Nr.` ne convient pas comme clé de regroupement.** Ce champ relie la Meldung à l'entrée de journal correspondante et reste vide tant que le journal n'existe pas. Or la Meldung est le plus souvent créée en premier, si bien que la version `.0` n'a pas de `Nr.` : la regrouper sur ce champ l'isolait du reste de la chaîne et faisait disparaître le premier écart.
+
+La logique est isolée dans `client/src/lib/meldung-chain.ts` et couverte par `npm run check:chain`, qui rejoue ces deux situations.
+
+---
+
 ## Format des fichiers Excel
 
 Seule la **première feuille** de chaque classeur est lue. La ligne d'en-tête donne les noms de colonnes.
@@ -99,6 +113,7 @@ client/
     lib/
       db.ts            schéma Dexie / IndexedDB
       session.ts       logique de session éphémère
+      meldung-chain.ts chaîne des versions de Meldung et calcul des écarts
       export/
         snapshot.ts    modèle commun aux deux exports
         pdf.ts         PDF vectoriel
@@ -126,9 +141,17 @@ Trois formats, tous générés depuis la timeline **telle qu'elle est filtrée �
 
 ### PDF vectoriel
 
-Le PDF est écrit avec les primitives texte de jsPDF, plus par capture d'image du DOM. Concrètement : texte sélectionnable et recherchable, coupures de page nettes, en-tête de groupe rappelé sur les pages de continuation, numérotation `page / total`, et un fichier environ cinquante fois plus léger qu'avant.
+Le PDF est écrit avec les primitives texte de jsPDF, plus par capture d'image du DOM. Concrètement : texte sélectionnable et recherchable, coupures de page nettes, en-tête de groupe rappelé sur les pages de continuation, numérotation `page / total`, et un fichier environ cent fois plus léger qu'avant.
 
-Les détails d'un événement sont imprimés s'ils sont dépliés à l'écran. *Tout déplier* avant l'export donne le dossier complet ; l'état replié donne une synthèse.
+Le bouton ouvre un menu à trois niveaux de détail :
+
+| Choix | Contenu | Usage |
+|---|---|---|
+| Tous les détails | tous les champs de chaque événement | dossier complet, archivage |
+| Détails dépliés uniquement | seuls les événements ouverts à l'écran | rapport ciblé sur quelques moments |
+| Aucun détail | titre, horodatage et champs de résumé | vue d'ensemble, présentation |
+
+Le compteur affiché en face du deuxième choix indique combien d'événements sont actuellement dépliés.
 
 ### HTML autonome
 
@@ -162,6 +185,7 @@ Dans tous les cas, le fichier exporté est figé : il ne dépend ni de la base d
 
 ```bash
 npm run typecheck        # types
+npm run check:chain      # ordre des versions de Meldung et détection des écarts
 npm run check:exports    # génère un PDF et un HTML de test dans /tmp/out
 npm run check:html       # exécute le HTML exporté dans un DOM et vérifie le comportement
 npm run check:injection  # vérifie que le contenu des cellules Excel ne peut pas devenir du balisage
@@ -181,7 +205,7 @@ Ce dernier point mérite une note : une cellule Excel peut contenir n'importe qu
 
   À vérifier ensuite : le runner GitHub Actions doit pouvoir joindre ce domaine.
 
-- **Le bundle fait ~1.5 Mo** (493 Ko gzip), dominé par `xlsx` et `jspdf`. Acceptable pour un outil interne ; un `import()` dynamique des exports le réduirait nettement si besoin..
+- **Le bundle fait ~1.5 Mo** (493 Ko gzip), dominé par `xlsx` et `jspdf`. Acceptable pour un outil interne ; un `import()` dynamique des exports le réduirait nettement si besoin.
 
 - **Le PDF utilise les polices standard** (Helvetica), dont l'encodage ne couvre pas tous les caractères Unicode. Les cas courants — umlauts, accents, tirets longs — passent sans problème ; les symboles exotiques sont remplacés par `?`. L'export HTML, lui, est en UTF-8 intégral.
 

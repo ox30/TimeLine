@@ -388,11 +388,44 @@ class PdfWriter {
   }
 }
 
-/** Fonction pure : construit le document, sans effet de bord. Testable hors navigateur. */
-export function createPdf(snapshot: Snapshot): jsPDF {
-  return new PdfWriter(snapshot).build();
+/**
+ * Quels details imprimer :
+ *  - all      : tous les champs de chaque evenement
+ *  - expanded : uniquement les evenements deplies a l'ecran
+ *  - none     : aucun, seuls titre et champs de resume
+ */
+export type DetailMode = 'all' | 'expanded' | 'none';
+
+export interface PdfOptions {
+  detailMode?: DetailMode;
+  /** Cles des evenements deplies, requises pour le mode 'expanded'. */
+  expandedKeys?: Set<string>;
 }
 
-export function exportPdf(snapshot: Snapshot): void {
-  createPdf(snapshot).save(exportFileName('pdf'));
+/** Applique le mode retenu en amont, pour que mesure et tracage restent coherents. */
+function applyDetailMode(snapshot: Snapshot, options: PdfOptions): Snapshot {
+  const mode = options.detailMode ?? 'all';
+  if (mode === 'all') return snapshot;
+
+  const keep = (key: string) =>
+    mode === 'expanded' && (options.expandedKeys?.has(key) ?? false);
+
+  return {
+    ...snapshot,
+    groups: snapshot.groups.map(group => ({
+      ...group,
+      events: group.events.map(event =>
+        keep(event.key) ? event : { ...event, details: [] },
+      ),
+    })),
+  };
+}
+
+/** Fonction pure : construit le document, sans effet de bord. Testable hors navigateur. */
+export function createPdf(snapshot: Snapshot, options: PdfOptions = {}): jsPDF {
+  return new PdfWriter(applyDetailMode(snapshot, options)).build();
+}
+
+export function exportPdf(snapshot: Snapshot, options: PdfOptions = {}): void {
+  createPdf(snapshot, options).save(exportFileName('pdf'));
 }
